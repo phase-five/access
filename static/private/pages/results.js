@@ -11,7 +11,7 @@ import "../elements/progress-bars.js";
 import "../elements/status-mesages.js";
 
 // Utility methods and modules used in analysis.
-import {eid, EMPTY_GEOJSON,} from "../util/util.js";
+import {eid, EMPTY_GEOJSON, storagePersistElement, storageRestoreElement} from "../util/util.js";
 import {mapConfigure, mapSetGtfsId, mapSetOsmId} from "../util/map-common.js";
 import {addSseListener} from "../util/server-sent-events.js";
 
@@ -61,7 +61,16 @@ const map = mapConfigure((map) => {
     paint: {'line-color': '#880000', 'line-width': 1}});
   // Initial map location. TODO set from results metadata
   map.setCenter([5.4, 43.3]);
+  // After map is fully loaded, restore the values of surrounding controls from local storage.
+  restoreAllElements();
 });
+
+// Define module-scoped constants for HTML elements on page.
+const batchSelect = eid("batch-select");
+const percentileSelect = eid('percentile-select');
+const timeSelect = eid('time-select');
+const downloadButton = eid('download-button');
+const rasterControl = eid("raster-control");
 
 // Ideally we'd query and display raster values on this page. But surprisingly, MapboxGL does not
 // seem to have any way to evaluate a raster at a given point (on hover or click). The query methods
@@ -71,14 +80,13 @@ const map = mapConfigure((map) => {
 // The only practical solution may be an API call to a stateful server, which does have the
 // advantage of fetching paths and other supplemental information.
 // Anyway more advanced analysis is intended to be done in QGIS via exported rasters.
-const batchSelect = eid("batch-select");
 const updateResultsRaster = () => {
   const resultsId = batchSelect.getSelected();
   const metadata = batchSelect.getSelectedMetadata();
   // Select elements can only provide their values as strings not numbers,
   // but they'll be substituted into a URL string anyway.
-  const percentile = eid('percentile-select').value;
-  const cutoff = eid('time-select').value;
+  const percentile = percentileSelect.value;
+  const cutoff = timeSelect.value;
   const pngUrl = `/results/${resultsId}?p=${percentile}&c=${cutoff}`;
   // Convert JSON-serialized Java WGSBounds (stored in backend metadata) into MapboxGL bounding coordinates.
   const {minLon, minLat, widthLon, heightLat} = metadata.wgsBounds;
@@ -99,22 +107,26 @@ const updateResultsRaster = () => {
   // Backend tile methods will accept either network or osm/gtfs IDs.
   mapSetGtfsId(networkId);
   mapSetOsmId(networkId);
+  // If request succeeded to this point, retain settings when we return to the page in the future.
+  storagePersistElement(batchSelect.select, 'results-batch');
+  storagePersistElement(percentileSelect, 'results-percentile');
+  storagePersistElement(timeSelect, 'results-time');
 };
 
 batchSelect.newValueCallback = updateResultsRaster;
-eid('percentile-select').onchange = updateResultsRaster;
-eid('time-select').onchange = updateResultsRaster;
-eid('download-button').onclick = (e) => {
+percentileSelect.onchange = updateResultsRaster;
+timeSelect.onchange = updateResultsRaster;
+downloadButton.onclick = (e) => {
   const resultsId = batchSelect.getSelected();
   // For the case of initiating a download and save, fetch does not seem to work. Weirdly, you have
   // to set the location of the window, and if the response has an attachment content-disposition
   // header the file should be saved without changing the URL bar or the displayed page. Download
-  // progress is shown in the browser as expected.
+  // progress is shown by the browser's inbuilt download manager as expected.
   window.location.assign(`/download/${resultsId}.geotiffs.zip`);
 };
 
-
 {
+  // Functions for handling visual progress display of active batch jobs via server-sent events.
   // The server sends JSON arrays with one serialized Wgs84Bounds object per cell.
   // Convert these to GeoJSON polygons and set the specified map data source to that GeoJSON.
   // Tolerates undefined cell arrays because the message will only have one or two of them.
@@ -158,3 +170,14 @@ eid('download-button').onclick = (e) => {
     accumulatedFinished = [];
   });
 }
+
+/** Restore the last selected values for most controls from local storage. */
+const restoreAllElements = () => {
+  // File select elements have a nested select element - that's the element we want to persist.
+  storageRestoreElement(batchSelect.select, 'results-batch');
+  storageRestoreElement(percentileSelect, 'results-percentile');
+  storageRestoreElement(timeSelect, 'results-time');
+  // Cascade to the custom RasterControl element's restore method.
+  rasterControl.restoreAllElements();
+}
+

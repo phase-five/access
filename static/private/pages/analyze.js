@@ -94,8 +94,21 @@ const updateRasterLayer = (map, layerId, pngUrl, bounds) => {
   }
 };
 
-const ttSlider = eid('travel-time-slider');
+const networkSelect = eid("network-select");
+const egressSelect = eid("egress-select");
+const dateSelect = eid("date-select");
+const timeSelect = eid("time-select");
+const windowSelect = eid("window-select");
+const durationSelect = eid("duration-select");
+const transitModeSelect = eid('transit-mode-select');
+const streetModeSelect = eid('street-mode-select');
+const accessDisplay = qs('access-display');
+const decaySelect = qs('decay-select');
+const timeColorRampSelect = eid("time-color-ramp-select");
+const travelTimeSlider = eid('travel-time-slider');
+const travelTimeOutput = eid("travel-time-output"); // Text label
 const percentileSlider = eid('percentile-slider');
+const percentileOutput = eid("percentile-output"); // Text label
 
 /**
  * Update the paint properties of the travel time layer of the map so the raster-color-mix reflects the currently
@@ -115,7 +128,7 @@ function setTravelTimePaint() {
   // the middle of that color ramp range. The pixel values are in minutes, but Mapbox maps them to floats in [0..1].
   // Does Mapbox map 255 => 1 or 256 => 1 ? Anecdotally the result looks better at the high end using 256.
   // Given the chosen cutoff c, find scale value x. (c/255)x = 0.5; x = 0.5/(c/255) = 0.5 * (255/c).
-  let scale = 0.5 * 256.0 / ttSlider.value;
+  let scale = 0.5 * 256.0 / travelTimeSlider.value;
   weights[a] = weightA * scale;
   // When slider is at 2 we don't want to set element 3 of the array, which is probably alpha channel.
   if (b <= 2) {
@@ -129,32 +142,27 @@ function setTravelTimePaint() {
 // When defining them as arrow functions with lexical 'this', you need a variable to capture target element.
 // Alternatively, you can use the event handler's parameter and reference event.target.value.
 
-const ttOutput = eid("travel-time-output");
-const percentileOutput = eid("percentile-output");
-const accessDisplay = qs('access-display');
-const decaySelect = qs('decay-select');
-
-ttSlider.oninput = () => {
+travelTimeSlider.oninput = () => {
   // Oninput triggers continuously while travel time slider is dragged.
-  // Annoyingly, the range input's value is a string which can screw up math downstream if we don't convert it.
-  // TODO use valueAsNumber?
-  const tt = Number(ttSlider.value);
-  ttOutput.value = "Minutes " + Math.round(tt);
+  // Note, slider.value is a string and will behave bizarrely with math operators downstream.
+  const tt = travelTimeSlider.valueAsNumber;
+  travelTimeOutput.value = "Minutes " + Math.round(tt);
   accessDisplay.updateCutoffMinutes(tt);
   decaySelect.updateCutoffMinutes(tt);
   setTravelTimePaint();
 }
 
-ttSlider.onchange = () => {
+travelTimeSlider.onchange = () => {
   // Onchange only triggers when moving the travel time slider is complete / drag is released.
-  storagePersistElement(ttSlider, "travel-time");
+  storagePersistElement(travelTimeSlider, "travel-time");
 }
 
 percentileSlider.oninput = () => {
   // Oninput triggers continuously while percentile slider is dragged.
-  // Update visual representation but don't bother persisting the value at each of these intermediate values.
-  percentileOutput.value = "Percentile " + Math.round(percentileSlider.value / 2.0 * 100);
-  accessDisplay.updatePercentile(percentileSlider.value);
+  // Update visual representation but don't bother persisting the value at each intermediate value.
+  const pct = percentileSlider.valueAsNumber;
+  percentileOutput.value = "Percentile " + Math.round(pct / 2.0 * 100);
+  accessDisplay.updatePercentile(pct);
   setTravelTimePaint();
 }
 
@@ -222,7 +230,6 @@ destSelectA.newValueCallback = (gridId, meta) => {
 }
 
 // TODO factor out destination selector component, use two identical ones for destinations A and B.
-
 const destSelectB = eid("dest-select-b");
 destSelectB.newValueCallback = (gridId, meta) => {
   if (meta) {
@@ -271,7 +278,6 @@ scaleSliderB.onchange = function () {
 // filtering some internal fields out. If we replicate the first step of the getLayer method and call
 // map.style.getOwnLayer('travel-time') the field is once again visible.
 
-const timeColorRampSelect = eid("time-color-ramp-select");
 timeColorRampSelect.onchange = function () {
   const ramp = timeColorRamps[this.value];
   map.setPaintProperty("travel-time", "raster-color", ramp);
@@ -299,16 +305,6 @@ colorSelectB.onchange = function () {
   storagePersistElement(colorSelectB);
 }
 
-const networkSelect = eid("network-select");
-const egressSelect = eid("egress-select");
-const transitModeSelect = eid('transit-mode-select');
-const streetModeSelect = eid('street-mode-select');
-const dateSelect = eid("date-select");
-const timeSelect = eid("time-select");
-const durationSelect = eid("duration-select");
-const windowSelect = eid("window-select");
-
-
 networkSelect.newValueCallback = function (networkId, metadata) {
   storagePersistElement(networkSelect.select, 'network');
   if (!metadata) {
@@ -332,9 +328,23 @@ networkSelect.newValueCallback = function (networkId, metadata) {
   mapSetGtfsId(networkId);
 }
 
+// It is tempting to make all custom elements automatically persist their previous when changed.
+// But then we'd still need to manually persist all the standard select elements, and it's
+// preferable to handle all elements in a consistent way.
+egressSelect.newValueCallback = function (networkId, metadata) {
+  storagePersistElement(egressSelect.select, 'egress');
+}
+
+// This could potentially be done with querySelector and a loop.
+dateSelect.onchange = () => { storagePersistElement(dateSelect, 'departure-date'); };
+timeSelect.onchange = () => { storagePersistElement(timeSelect, 'departure-time'); };
+windowSelect.onchange = () => { storagePersistElement(windowSelect, 'departure-window'); };
+durationSelect.onchange = () => { storagePersistElement(durationSelect, 'max-duration'); };
+
 // While dragging, do not kick off new one-to-many searches until the previous one has finished.
 // 60 frames per second requires a 16ms response time, which we do get for walk-only searches.
 // Throttle to 30 frames per second to avoid pointlessly rendering multiple frames per monitor refresh.
+// TODO: project movement forward and anticipate next position, for drag only (not release).
 let waitingForCalculation = false;
 let lastFrameFinished = 0;
 const MIN_FRAME_DURATION_MS = 1000/30;
@@ -446,15 +456,20 @@ eid('launch-batch-button').onclick = (e) => {
 
 /** Restore the last selected values for most controls from local storage. */
 const restoreAllElements = () => {
-    // FIXME Note that it's mainly the networkSelect elements that require complicated syntax
-    storageRestoreElement(networkSelect.select, 'None', 'network');
-    storageRestoreElement(timeColorRampSelect);
-    storageRestoreElement(ttSlider, 30, 'travel-time');
-    storageRestoreElement(percentileSlider, 1, 'percentile');
-    storageRestoreElement(destSelectA.select, 'None', 'dest-a');
+    // File select elements have a nested select element - that's the value we want to persist.
+    storageRestoreElement(networkSelect.select, 'network');
+    storageRestoreElement(egressSelect.select, 'egress');
+    storageRestoreElement(dateSelect, 'departure-date');
+    storageRestoreElement(timeSelect, 'departure-time');
+    storageRestoreElement(windowSelect, 'departure-window');
+    storageRestoreElement(durationSelect, 'max-duration');
+    storageRestoreElement(timeColorRampSelect, 'time-color-ramp');
+    storageRestoreElement(travelTimeSlider, 'travel-time');
+    storageRestoreElement(percentileSlider, 'percentile');
+    storageRestoreElement(destSelectA.select);
     storageRestoreElement(colorSelectA);
     storageRestoreElement(scaleSliderA);
-    storageRestoreElement(destSelectB.select, 'None', 'dest-b');
+    storageRestoreElement(destSelectB.select);
     storageRestoreElement(colorSelectB);
     storageRestoreElement(scaleSliderB);
 }

@@ -118,14 +118,17 @@ export function storageGet (key) {
  * @param defaultVal {string} The value to restore if the key is not present in the localStorage.
  * @param key {string} A unique key for the localStorage. If not provided it will fall back on the element id.
  */
-export function storageRestoreElement (element, defaultValue = 'None', key) {
+export function storageRestoreElement (element, key, defaultValue) {
   // Auto key-detection does not work in custom elements like file-select that wrap another input element with no ID.
   // You also can't use element.parentElement because sometimes it's nested a few layers deep.
   // Either directly subclassing the SelectElement or giving your custom element a value attribute could solve this.
   if (!key) key = element.id;
   if (!key) throw new Error('When restoring from localStorage, no key provided and element has no ID.');
   const storedValue = storageGet(key);
-  element.value = storedValue || defaultValue;
+  if (storedValue || defaultValue) {
+    element.value = storedValue || defaultValue;
+  }
+  // Fire changed even if the value wasn't altered, to cascade all necessary rendering on page load.
   fireChanged(element);
 }
 

@@ -1,6 +1,6 @@
 // Copyright 2023-2025 Phase Five LLC.  For license terms, see LICENSE.txt in the repository root.
 
-import {ce, csvg, eid, human, option, storagePersistElement} from "../util/util.js";
+import {ce, csvg, eid, human, option, storagePersistElement, storageRestoreElement} from "../util/util.js";
 import {map, mapConfigure} from "../util/map-common.js"
 import {timeColorRamps, destColorRamps} from '../util/color-ramps.js';
 
@@ -56,14 +56,12 @@ class RasterControl extends HTMLElement {
     opacitySlider.min = '0';
     opacitySlider.max = '100';
     opacitySlider.step = '1';
-    opacitySlider.value = '50';
 
     const saturationSlider = ce('input');
     saturationSlider.type = 'range';
     saturationSlider.min = '-100';
     saturationSlider.max = '100';
     saturationSlider.step = '1';
-    saturationSlider.value = '0';
 
     const svg = csvg('svg');
     svg.setAttribute('width', '98%');
@@ -86,7 +84,6 @@ class RasterControl extends HTMLElement {
     scaleSlider.min = '0';
     scaleSlider.max = '1000000';
     scaleSlider.step = '5000';
-    scaleSlider.value = '400000';
 
     const layer = this.getAttribute("layer")
 
@@ -95,7 +92,7 @@ class RasterControl extends HTMLElement {
       map.setPaintProperty(layer, 'raster-color', ramp);
       // This is copying a 256 * 4 byte color map (an RGBAImage). See implementation notes [block comment in analyze.js].
       this.updateColorRamp(map.style.getOwnLayer(layer).colorRamp);
-      storagePersistElement(colorSelect, layer + "-color-select");
+      storagePersistElement(colorSelect, layer + "-color-ramp");
     }
 
     interpolationSelect.onchange = () => {
@@ -125,8 +122,24 @@ class RasterControl extends HTMLElement {
       this.updateMaxValue(maxValue);
     }
 
+    opacitySlider.onchange = () => {
+      storagePersistElement(opacitySlider, layer + "-opacity");
+    }
+
+    saturationSlider.onchange = () => {
+      storagePersistElement(saturationSlider, layer + "-saturation");
+    }
+
     scaleSlider.onchange = () => {
-      storagePersistElement(scaleSlider, layer + "-slider-scale");
+      storagePersistElement(scaleSlider, layer + "-scale");
+    }
+
+    this.restoreAllElements = () => {
+      storageRestoreElement(colorSelect, layer + "-color-ramp", 'spectrum');
+      storageRestoreElement(interpolationSelect, layer + "-interpolation", 'nearest');
+      storageRestoreElement(opacitySlider, layer + "-opacity", 100);
+      storageRestoreElement(saturationSlider, layer + "-saturation", 80);
+      storageRestoreElement(scaleSlider, layer + "-scale", 400000);
     }
 
     this.append(colorSelect, interpolationSelect, opacitySlider, saturationSlider, svg, canvas, scaleSlider);
@@ -189,6 +202,7 @@ class RasterControl extends HTMLElement {
     this.maxValue = max;
     this.drawScaleSvg();
   }
+
 
 }
 
