@@ -9,6 +9,7 @@ import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
+import org.apache.commons.io.input.BOMInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -97,6 +98,12 @@ public class GtfsDayFilter {
             }
         });
         LOG.info("{} active service IDs considering calendar_dates.", activeServiceIds.size());
+        final Set<String> carOrTaxiRoutes = new HashSet<>();
+        process(zipFile, ROUTES, true, record -> {
+            int routeType = Integer.parseInt(record.get("route_type"));
+            if (routeType >= 1500) carOrTaxiRoutes.add(record.get("route_id"));
+        });
+        LOG.info("{} routes with unsupported modes like taxi or car will be eliminated.", carOrTaxiRoutes.size());
 
         ZipOutputStream zipOut = new ZipOutputStream(new FileOutputStream(gtfsFile.getName() + ".filtered.zip"));
         writeServiceAll(zipOut, outDate);
@@ -104,15 +111,15 @@ public class GtfsDayFilter {
         Set<String> activeTripIds = new HashSet<>();
         Set<String> activeShapeIds = new HashSet<>();
         Set<String> activeRouteIds = new HashSet<>();
+        final boolean hasShapes = zipFile.getEntry(SHAPES.filename) != null;
+
         processAndWrite(zipFile, zipOut, TRIPS, true, record -> {
-            if (activeServiceIds.contains(record.get("service_id"))) {
-                activeTripIds.add(record.get("trip_id"));
-                // TODO Skip if shape header is not present.
-                activeShapeIds.add(record.get("shape_id"));
-                activeRouteIds.add(record.get("route_id"));
-                return true;
-            }
-            return false;
+            if (!activeServiceIds.contains(record.get("service_id"))) return false;
+            if (carOrTaxiRoutes.contains(record.get("route_id"))) return false;
+            activeTripIds.add(record.get("trip_id"));
+            if (hasShapes) activeShapeIds.add(record.get("shape_id"));
+            activeRouteIds.add(record.get("route_id"));
+            return true;
         });
 
         Set<String> activeStopIds = new HashSet<>();
@@ -122,6 +129,15 @@ public class GtfsDayFilter {
                 return true;
             }
             return false;
+        });
+
+        // Also retain the parent stations of active stops to avoid referential integrity errors.
+        // Could skip this step when parent_station header is not present but gain is often small.
+        process(zipFile, STOPS, true, record -> {
+            if (activeStopIds.contains(record.get("stop_id"))) {
+                String parentStation = record.get("parent_station");
+                if (parentStation != null) activeStopIds.add(parentStation);
+            }
         });
 
         processAndWrite(zipFile, zipOut, STOPS, true, record -> {
@@ -148,10 +164,12 @@ public class GtfsDayFilter {
         // R5 does not currently load transfers or use parent stations, so we leave them out.
         // TODO UI can be changed to use only the single day selected out of a GTFS input.
 
-        processAndWrite(zipFile, zipOut, SHAPES, false, record -> {
-            String shapeId = record.get("shape_id");
-            return activeShapeIds.contains(shapeId);
-        });
+        if (hasShapes) {
+            processAndWrite(zipFile, zipOut, SHAPES, false, record -> {
+                String shapeId = record.get("shape_id");
+                return activeShapeIds.contains(shapeId);
+            });
+        }
 
         zipFile.close();
         zipOut.flush();
@@ -159,6 +177,8 @@ public class GtfsDayFilter {
         LOG.info("Done.");
     }
 
+    /// Create a service ID active on the selected date.
+    /// All retained trips will be associated with this single service ID.
     private static void writeServiceAll (ZipOutputStream zipOut, LocalDate outDate) {
         try {
             CSVPrinter printer = csvPrinter(zipOut, CALENDAR_DATES);
@@ -185,7 +205,7 @@ public class GtfsDayFilter {
             if (required) throw new IllegalArgumentException("File is required: " + csvFile.filename);
             else return false;
         }
-        try (Reader reader = trackedReader(zipFile, entry, new NoopProgressListener())) {
+        try (Reader reader = trackedBomReader(zipFile, entry, new NoopProgressListener())) {
             for (CSVRecord record : GTFS_CSV_FORMAT.parse(reader)) {
                 handler.accept(record);
             }
@@ -208,7 +228,7 @@ public class GtfsDayFilter {
             else return false;
         }
         CSVPrinter printer = csvPrinter(outZip, csvFile);
-        try (Reader reader = trackedReader(inZip, inEntry, new NoopProgressListener())) {
+        try (Reader reader = trackedBomReader(inZip, inEntry, new NoopProgressListener())) {
             CSVParser parser = GTFS_CSV_FORMAT.parse(reader);
             printer.printRecord(parser.getHeaderNames());
             Integer serviceIdColumn = parser.getHeaderMap().get("service_id");
@@ -228,8 +248,13 @@ public class GtfsDayFilter {
         return true;
     }
 
-    private static Reader trackedReader (ZipFile file, ZipEntry entry, ProgressListener progress) {
-        return new InputStreamReader(trackedInputStream(file, entry, progress));
+    /// Microsoft tools put byte-order marks in UTF-8 files even though this is unnecessary and
+    /// not recommended by the Unicode specification. The GTFS spec says: "Files should be encoded
+    /// in UTF-8 to support all Unicode characters. Files that include the Unicode byte-order mark
+    /// (BOM) character are acceptable." So we need to handle them. Java does not recognize or
+    /// handle the BOM in UTF-8 input. This bug has been reported many times but will not be fixed.
+    private static Reader trackedBomReader (ZipFile file, ZipEntry entry, ProgressListener progress) {
+        return new InputStreamReader(new BOMInputStream(trackedInputStream(file, entry, progress)));
     }
 
     private static InputStream trackedInputStream (ZipFile file, ZipEntry entry, ProgressListener progress) {
